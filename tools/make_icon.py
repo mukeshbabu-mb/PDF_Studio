@@ -1,49 +1,80 @@
-"""Generate pdf_utility/assets/icon.png and icon.ico.  Run: python tools/make_icon.py"""
+"""Generate pdf_utility/assets/icon.png and icon.ico.  Run: python tools/make_icon.py
+
+The icon is a bold white "P" monogram whose top-right corner is folded like a
+page, on an indigo -> violet rounded square. Everything is drawn at 4x and
+downscaled so the edges are anti-aliased.
+"""
 
 from pathlib import Path
 
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw, ImageFilter
 
 OUT = Path(__file__).resolve().parents[1] / "pdf_utility" / "assets"
 SIZE = 512
+SS = 4  # supersampling factor
+INDIGO, VIOLET, FOLD = (79, 70, 229), (147, 51, 234), (199, 210, 254)
 
 
-def load_font(size):
-    for name in ("segoeuib.ttf", "arialbd.ttf", "DejaVuSans-Bold.ttf"):
-        try:
-            return ImageFont.truetype(name, size)
-        except OSError:
-            continue
-    return ImageFont.load_default()
-
-
-def make() -> Image.Image:
-    img = Image.new("RGBA", (SIZE, SIZE), (0, 0, 0, 0))
-    # Diagonal indigo -> violet gradient, masked to a rounded square.
-    grad = Image.new("RGBA", (SIZE, SIZE))
+def gradient(size: int) -> Image.Image:
+    """Diagonal indigo -> violet gradient."""
+    grad = Image.new("RGB", (SIZE, SIZE))
     px = grad.load()
-    a, b = (79, 70, 229), (147, 51, 234)
     for y in range(SIZE):
         for x in range(SIZE):
             t = (x + y) / (2 * SIZE)
-            px[x, y] = tuple(int(a[i] + (b[i] - a[i]) * t) for i in range(3)) + (255,)
-    mask = Image.new("L", (SIZE, SIZE), 0)
-    ImageDraw.Draw(mask).rounded_rectangle((16, 16, SIZE - 16, SIZE - 16), radius=112, fill=255)
-    img.paste(grad, (0, 0), mask)
+            px[x, y] = tuple(int(INDIGO[i] + (VIOLET[i] - INDIGO[i]) * t) for i in range(3))
+    return grad.resize((size, size), Image.BICUBIC)
 
-    d = ImageDraw.Draw(img)
-    # White page with a folded corner.
-    x0, y0, x1, y1, fold = 140, 96, 372, 404, 72
-    d.polygon([(x0, y0), (x1 - fold, y0), (x1, y0 + fold), (x1, y1), (x0, y1)], fill="white")
-    d.polygon([(x1 - fold, y0), (x1 - fold, y0 + fold), (x1, y0 + fold)], fill=(199, 210, 254))
-    # Text lines.
-    for i, w in enumerate((150, 120, 150)):
-        y = 300 + i * 30
-        d.rounded_rectangle((x0 + 40, y, x0 + 40 + w, y + 12), radius=6, fill=(199, 210, 254))
-    # "PDF" label.
-    font = load_font(84)
-    d.text(((x0 + x1) / 2, 222), "PDF", font=font, fill=(79, 70, 229), anchor="mm")
-    return img
+
+def monogram_mask(size: int, dx: int = -4) -> tuple[Image.Image, Image.Image]:
+    """Masks (in 512-unit coordinates scaled to ``size``) for the P and its folded corner."""
+    s = size / SIZE
+
+    def p(*pts):
+        return [((x + dx) * s, y * s) for x, y in pts]
+
+    def box(x0, y0, x1, y1):
+        return ((x0 + dx) * s, y0 * s, (x1 + dx) * s, y1 * s)
+
+    letter = Image.new("L", (size, size), 0)
+    d = ImageDraw.Draw(letter)
+    # Stem, rounded only at the bottom.
+    d.rounded_rectangle(box(160, 100, 232, 412), radius=24 * s, fill=255,
+                        corners=(False, False, True, True))
+    # Bowl: square top-left, diagonal fold at top-right, round bottom-right.
+    d.polygon(p((160, 100), (304, 100), (360, 156), (360, 220), (280, 220), (280, 300), (160, 300)), fill=255)
+    d.pieslice(box(200, 140, 360, 300), 0, 90, fill=255)
+    # Counter (the hole in the bowl).
+    d.rectangle(box(232, 160, 260, 240), fill=0)
+    d.pieslice(box(220, 160, 300, 240), -90, 90, fill=0)
+    # Cut the folded triangle out of the letter; it is drawn separately in a tint.
+    fold = Image.new("L", (size, size), 0)
+    ImageDraw.Draw(fold).polygon(p((304, 100), (304, 156), (360, 156)), fill=255)
+    return letter, fold
+
+
+def make() -> Image.Image:
+    big = SIZE * SS
+    img = Image.new("RGBA", (big, big), (0, 0, 0, 0))
+
+    # Background: gradient masked to a rounded square.
+    bg_mask = Image.new("L", (big, big), 0)
+    ImageDraw.Draw(bg_mask).rounded_rectangle((16 * SS, 16 * SS, big - 16 * SS, big - 16 * SS),
+                                              radius=112 * SS, fill=255)
+    img.paste(gradient(big), (0, 0), bg_mask)
+
+    letter, fold = monogram_mask(big)
+
+    # Soft shadow under the monogram, kept inside the rounded square.
+    shadow = Image.new("L", (big, big), 0)
+    shadow.paste(letter, (0, 10 * SS))
+    shadow = shadow.filter(ImageFilter.GaussianBlur(14 * SS)).point(lambda v: v * 0.35)
+    shadow = Image.composite(shadow, Image.new("L", (big, big), 0), bg_mask)
+    img.paste((30, 20, 90, 255), (0, 0), shadow)
+
+    img.paste((255, 255, 255, 255), (0, 0), letter)
+    img.paste(FOLD + (255,), (0, 0), fold)
+    return img.resize((SIZE, SIZE), Image.LANCZOS)
 
 
 if __name__ == "__main__":

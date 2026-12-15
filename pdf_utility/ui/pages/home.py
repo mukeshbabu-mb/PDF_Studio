@@ -88,7 +88,9 @@ class HomePage(ctk.CTkFrame):
         self._empty = ctk.CTkLabel(self.scroll, text="No tools match your search.", font=T.font(13),
                                    text_color=T.MUTED)
         self._columns = 0
-        self.scroll.bind("<Configure>", lambda _e: self._layout())
+        # add="+" keeps CTkScrollableFrame's own <Configure> handler, which
+        # updates the canvas scrollregion; replacing it disables scrolling.
+        self.scroll.bind("<Configure>", lambda _e: self._layout(), add="+")
         self.after(50, self._layout)
 
     def _layout(self, force: bool = False):
